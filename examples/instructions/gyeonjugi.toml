@@ -1,0 +1,43 @@
+# Does a sentence about edge cases in the instruction file help a small model?
+# With these tasks Claude Haiku passed every run with both files, so use harder ones to look for a gain.
+# The file is passed as an argument, so the comparison does not depend on how CLAUDE.md is found.
+agent = ["claude", "-p", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "acceptEdits", "--tools", "Read,Write", "--append-system-prompt-file", "RULES.md"]
+runs = 5
+jobs = 2
+timeout = "3m"
+max_time = "20m"
+max_cost_usd = 2.0
+min_effect = 0.2
+looks = 2
+
+[[variant]]
+name = "plain"
+files = "variants/plain"
+
+[[variant]]
+name = "edge-cases"
+files = "variants/edge-cases"
+
+[[task]]
+name = "duration"
+check_files = "checks/duration"
+check = ["{python}", "check.py"]
+prompt = "Write duration.py with parse_duration(text) that turns text such as '1h30m', '45s' or '2h 5s' into seconds as an int. Units are h, m and s. Write only that file."
+
+[[task]]
+name = "roman"
+check_files = "checks/roman"
+check = ["{python}", "check.py"]
+prompt = "Write roman.py with from_roman(text) that turns a Roman numeral into an int and raises ValueError for text that is not a proper Roman numeral. Write only that file."
+
+[[task]]
+name = "csv"
+check_files = "checks/csv"
+check = ["{python}", "check.py"]
+prompt = "Write fields.py with split_line(line) that splits one line of comma separated values into a list of strings, without importing csv. Fields may be in double quotes. Write only that file."
+
+[[task]]
+name = "shorten"
+check_files = "checks/shorten"
+check = ["{python}", "check.py"]
+prompt = "Write shorten.py with shorten(text, limit) that cuts text at a word boundary and adds '...' if it is longer than limit characters. The result is never longer than limit. Write only that file."

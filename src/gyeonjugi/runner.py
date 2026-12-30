@@ -103,7 +103,8 @@ def lay_over(source: Path, folder: Path) -> None:
                 d.unlink()
 
     clear(source, folder)
-    shutil.copytree(source, folder, dirs_exist_ok=True, ignore_dangling_symlinks=True)
+    # copytree's own ignore_dangling_symlinks looks for relative links from the current folder and silently drops good ones.
+    shutil.copytree(source, folder, dirs_exist_ok=True, ignore=lambda d, names: [n for n in names if not (Path(d) / n).exists()])
 
 
 def prepare(folder: Path, task: Task, variant: Variant | None) -> None:
@@ -222,7 +223,7 @@ class Store:
                 except (ValueError, KeyError, TypeError):
                     continue  # a line cut short by a crash; that run is done again
         self.setups = {(t.name, v.name): cfg.fingerprint(t, v) for t in cfg.tasks for v in cfg.variants}
-        changed = sorted({f"{r['task']} with {r['variant']}" for r in self.records if self.setups.get((r["task"], r["variant"])) not in (None, r["setup"])})
+        changed = sorted({f"{r['task']} with {r['variant']}" for r in self.finished().values() if self.setups.get((r["task"], r["variant"])) not in (None, r["setup"])})
         if changed:
             raise ConfigError(
                 f"The setup changed after some runs were made ({', '.join(changed[:4])}{' and more' if len(changed) > 4 else ''}). "
@@ -363,7 +364,7 @@ def canary(cfg: Config) -> list[tuple[str, str]]:
         if word in reply and (turns or 1) > 1:
             out.append((v.name, "unclear: the agent opened files to find the word, so ask it again or look at a log"))
         elif word in reply:
-            out.append((v.name, f"ok, {' and '.join(names)} reached the agent"))
+            out.append((v.name, f"ok, {'at least one of ' if len(names) > 1 else ''}{' and '.join(names)} reached the agent"))
         elif code != 0:
             out.append((v.name, f"PROBLEM: the agent ended with code {code}: {(err or reply).strip()[-200:]}"))
         else:

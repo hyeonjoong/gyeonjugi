@@ -12,10 +12,27 @@ FILE = "gyeonjugi.toml"
 # The prompt goes in on standard input, so it needs no quoting on any system.
 AGENT = ["claude", "-p", "--output-format", "json", "--no-session-persistence", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "acceptEdits"]
 NAME = re.compile(r"[\w.-]+")
+# Written by Finder, Explorer or Python without anyone changing the setup.
+LITTER = {".DS_Store", "Thumbs.db", "__pycache__"}
 
 
 class ConfigError(ValueError):
     pass
+
+
+def files_in(folder: Path, linked: bool = False, above: tuple[Path, ...] = ()):
+    """Every file that is copied from a folder, and whether a link leads to it. Links to folders are followed, as copying does."""
+    real = folder.resolve()
+    if real in above:
+        raise ConfigError(f"{folder} is a link to a folder that holds it, so it cannot be copied. Remove the link.")
+    for f in folder.iterdir():
+        through = linked or f.is_symlink()
+        if f.name in LITTER:
+            continue
+        if f.is_dir():
+            yield from files_in(f, through, (*above, real))
+        elif f.is_file():
+            yield f, through
 
 
 @dataclass
@@ -66,10 +83,10 @@ class Config:
         h = hashlib.sha256(repr((self.agent, self.timeout, task.prompt, task.check, variant.args)).encode())
         for folder in (task.start, task.check_files, variant.files):
             h.update(b"\0folder")
-            for f in sorted(folder.rglob("*")) if folder else []:
-                if f.is_file():
-                    data = f.read_bytes()
-                    h.update(f"\0{f.relative_to(folder).as_posix()}\0{len(data)}\0".encode() + data)
+            for f, linked in sorted(files_in(folder)) if folder else []:
+                data = f.read_bytes()
+                # Version 0.1.0 could leave linked files out of the copies, so its runs with links must not match.
+                h.update(b"\0link" * linked + f"\0{f.relative_to(folder).as_posix()}\0{len(data)}\0".encode() + data)
         return h.hexdigest()[:16]
 
 
@@ -159,16 +176,19 @@ def load(path: str | Path = FILE) -> Config:
     results = path.parent / str(top.get("results", "gyeonjugi-results"))
     if path.parent.is_relative_to(results.resolve()):
         raise ConfigError(f"results must name a folder of its own, not one that holds {path.name}.")
+    work_dir = folder(top.get("work_dir"), "work_dir")
     for f in [t.start for t in tasks] + [t.check_files for t in tasks] + [v.files for v in variants]:
         if f and results.resolve().is_relative_to(f.resolve()):
             raise ConfigError(f"The results folder lies inside {f.name}, which is copied for every run. Choose another place with results.")
+        if f and work_dir and work_dir.resolve().is_relative_to(f.resolve()):
+            raise ConfigError(f"work_dir lies inside {f.name}, which is copied for every run. Choose another folder.")
     return Config(
         path=path,
         tasks=tasks,
         variants=variants,
         agent=agent,
         results=results,
-        work_dir=folder(top.get("work_dir"), "work_dir"),
+        work_dir=work_dir,
         runs=_number(top, "runs", 5, int, 1, 1000),
         jobs=_number(top, "jobs", 2, int, 1, 64),
         seed=_number(top, "seed", 1, int, 0, 2**31),

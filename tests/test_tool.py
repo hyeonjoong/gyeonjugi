@@ -1,3 +1,4 @@
+import hashlib
 import json
 import random
 import sys
@@ -239,6 +240,91 @@ def test_copies_are_fresh_and_replace_what_is_in_the_way(tmp_path):
     assert (source / "a.txt").read_text(encoding="utf-8") == "new"
 
 
+def link(new: Path, target: str) -> None:
+    try:
+        new.symlink_to(target, target_is_directory=(new.parent / target).is_dir())
+    except OSError:
+        pytest.skip("links are not allowed here")
+
+
+def test_relative_links_reach_the_copy(tmp_path):
+    # 0.1.0 dropped them in silence, so a linked skill or CLAUDE.md was never tested
+    shared, source, folder = tmp_path / "shared", tmp_path / "v", tmp_path / "copy"
+    for d in (shared, source / ".claude" / "skills", folder):
+        d.mkdir(parents=True)
+    (shared / "SKILL.md").write_text("linked", encoding="utf-8")
+    link(source / "CLAUDE.md", "../shared/SKILL.md")
+    link(source / ".claude" / "skills" / "mine", "../../../shared")
+    link(source / "gone.md", "../nowhere.md")
+    runner.lay_over(source, folder)
+    assert (folder / "CLAUDE.md").read_text(encoding="utf-8") == "linked"
+    assert (folder / ".claude/skills/mine/SKILL.md").read_text(encoding="utf-8") == "linked"
+    assert not (folder / "CLAUDE.md").is_symlink() and not (folder / "gone.md").exists()
+
+
+def test_a_change_behind_a_link_is_noticed(tmp_path, capsys):
+    f = project(tmp_path, top="runs = 1")
+    (tmp_path / "shared").mkdir()
+    (tmp_path / "shared" / "SKILL.md").write_text("one", encoding="utf-8")
+    link(tmp_path / "v1" / "skill", "../shared")
+    assert main(["run", "-c", str(f)]) == 0
+    (tmp_path / "shared" / "SKILL.md").write_text("two", encoding="utf-8")
+    assert main(["report", "-c", str(f)]) == 1
+    assert "(one with good)" in capsys.readouterr().err
+
+
+def test_a_link_to_a_folder_that_holds_it_is_refused(tmp_path, capsys):
+    f = project(tmp_path, top="runs = 1")
+    link(tmp_path / "v1" / "me", ".")
+    assert main(["run", "-c", str(f)]) == 1
+    assert "is a link to a folder that holds it" in capsys.readouterr().err
+
+
+def test_fingerprint_of_plain_folders_is_that_of_0_1_0(tmp_path):
+    folder = tmp_path / "v"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "b.txt").write_bytes(b"two")
+    (folder / "a.txt").write_bytes(b"one")
+    task, variant = config.Task("t", "go", ["x"]), config.Variant("v", folder)
+    cfg = config.Config(tmp_path / "f", [task], [variant], ["agent"], tmp_path / "r")
+    before = cfg.fingerprint(task, variant)
+    text = repr((["agent"], 300.0, "go", ["x"], [])).encode() + b"\0folder\0folder\0folder\0a.txt\x003\0one\0sub/b.txt\x003\0two"
+    assert before == hashlib.sha256(text).hexdigest()[:16]
+    (folder / ".DS_Store").write_bytes(b"x")  # opening the folder in Finder is not a change
+    (folder / "sub" / "__pycache__").mkdir()
+    (folder / "sub" / "__pycache__" / "b.pyc").write_bytes(b"x")
+    assert cfg.fingerprint(task, variant) == before
+
+
+def test_a_mistake_can_be_corrected_after_nothing_but_errors(tmp_path, capsys):
+    f = project(tmp_path, rules=("crash", "good"), top="runs = 1")
+    good = f.read_text(encoding="utf-8")
+    f.write_text(good.replace("agent.py", "agnet.py"), encoding="utf-8")
+    assert main(["run", "-c", str(f)]) == 1
+    assert "Every run so far ended in an error" in capsys.readouterr().err
+    f.write_text(good, encoding="utf-8")
+    (tmp_path / "v0" / "rule.txt").write_text("lazy", encoding="utf-8")
+    assert main(["run", "-c", str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "good against crash: CANNOT TELL YET" in out and "on this task" in out
+    row = next(x for x in out.splitlines() if x.startswith("good "))
+    assert "1 of 1" in row and row.split()[-1] == "1"  # the error is still counted
+
+
+def test_a_page_replaces_only_a_page(tmp_path, capsys):
+    f = project(tmp_path, top="runs = 1")
+    assert main(["run", "-c", str(f)]) == 0
+    mine, page = tmp_path / "notes.md", tmp_path / "page.html"
+    mine.write_text("mine", encoding="utf-8")
+    assert main(["report", "-c", str(f), "--html", str(mine)]) == 1
+    assert "exists and is not a gyeonjugi page" in capsys.readouterr().err and mine.read_text(encoding="utf-8") == "mine"
+    assert main(["report", "-c", str(f), "--html", str(tmp_path / "no" / "p.html")]) == 1
+    assert "There is no folder" in capsys.readouterr().err
+    for _ in range(2):
+        assert main(["report", "-c", str(f), "--html", str(page)]) == 0
+    assert report.TITLE in page.read_text(encoding="utf-8")
+
+
 def test_timeouts_are_shown_apart_from_other_failures(tmp_path, capsys):
     f = project(tmp_path, rules=("good", "sleep"), top='runs = 2\ntimeout = "2s"')
     assert main(["run", "-c", str(f), "--runs", "1"]) == 0
@@ -353,10 +439,14 @@ def test_canary(tmp_path, capsys):
     (tmp_path / "v0" / "CLAUDE.md").write_text("rules", encoding="utf-8")
     assert main(["check", "--canary", "-c", str(f)]) == 1
     assert "CLAUDE.md did not reach the agent" in capsys.readouterr().out
+    (tmp_path / "v1" / "CLAUDE.md").write_text("rules", encoding="utf-8")
+    (tmp_path / "v1" / "AGENTS.md").write_text("rules", encoding="utf-8")
     echo = "import json, pathlib; print(json.dumps({'type': 'result', 'num_turns': 1, 'result': pathlib.Path('CLAUDE.md').read_text(encoding='utf-8') if pathlib.Path('CLAUDE.md').exists() else ''}))"
     (tmp_path / "agent.py").write_text(echo, encoding="utf-8")
     assert main(["check", "--canary", "-c", str(f)]) == 0
-    assert "ok, CLAUDE.md reached the agent" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    # with one word for all files it cannot be known which of two was read
+    assert "ok, CLAUDE.md reached the agent" in out and "ok, at least one of CLAUDE.md and AGENTS.md reached the agent" in out
     assert (tmp_path / "v0" / "CLAUDE.md").read_text(encoding="utf-8") == "rules"
 
 
@@ -388,6 +478,7 @@ def test_page_is_escaped_and_self_contained(tmp_path):
         (("runs = 2", 'timeout = "soon"'), "timeout must be a time"),
         (("runs = 2", 'baseline = "x"'), "The baseline 'x' is not one of the variants"),
         (("runs = 2", 'results = "v0/out"'), "lies inside v0"),
+        (('work_dir = "copies"', 'work_dir = "v0"'), "work_dir lies inside v0"),
         (("runs = 2", 'results = "."'), "results must name a folder of its own"),
         (('name = "good"', 'name = "LAZY"'), "Two variants are called LAZY"),
         (('name = "good"', 'name = "a/b"'), "Each variant needs a name"),

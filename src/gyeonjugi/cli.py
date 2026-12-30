@@ -103,7 +103,7 @@ def plan(a, cfg) -> int:
     cost = a.cost if a.cost is not None else sum(costs) / len(costs) if costs else None
     pairs, tasks = len(cfg.variants) - 1, len(cfg.tasks)
     level = cfg.level / pairs
-    print(f"{tasks} tasks, {len(cfg.variants)} variants, {cfg.looks} planned looks, baseline pass rate {a.rate:.0%}.")
+    print(f"{tasks} task{'s' * (tasks > 1)}, {len(cfg.variants)} variants, {cfg.looks} planned looks, baseline pass rate {a.rate:.0%}.")
     print(f"Error rate {cfg.alpha:g} in all, {level:.4g} for each comparison at each look.\n")
     rows = [["change to find", "runs per task", "runs in all", "cost"]]
     for effect in sorted({0.1, 0.2, 0.3, 0.4, 0.5, cfg.min_effect}):
@@ -144,6 +144,8 @@ def run(a, cfg) -> int:
 
 def show(a, cfg) -> int:
     store = runner.Store(cfg)
+    if store.records and not store.finished():
+        raise ConfigError(f"Every run so far ended in an error, the last one: {store.records[-1]['reason']}. Correct that, then start gyeonjugi run again.")
     if not store.finished():
         raise ConfigError("There are no finished runs yet. Start with: gyeonjugi run")
     planned = {k for k in runner.order(cfg)}
@@ -152,6 +154,10 @@ def show(a, cfg) -> int:
     if missing and not a.early:
         print(f"{len(done)} runs are finished, {missing} are missing, ${store.cost():.4f} spent. Go on with gyeonjugi run, or read them now with --early, which uses up one of {cfg.looks} looks.")
         return 3
+    if a.html and a.html.exists() and report.TITLE not in a.html.read_text(encoding="utf-8", errors="replace")[:1000]:
+        raise ConfigError(f"{a.html} exists and is not a gyeonjugi page. Choose another name.")
+    if a.html and not a.html.parent.is_dir():
+        raise ConfigError(f"There is no folder {a.html.parent} for the page.")
     result = report.analyse(cfg, store, report.take_look(cfg, len(done)))
     print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else report.as_text(result))
     if a.html:

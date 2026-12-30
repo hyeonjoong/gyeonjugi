@@ -81,7 +81,7 @@ gyeonjugi run
 - `check` makes sure each task fails before the agent has worked on it. With `--canary` it also hides a code word in each variant's CLAUDE.md or AGENTS.md and asks the agent for it. If the file never reaches the agent, both variants are the same and the comparison would find nothing.
 - `plan` shows how many runs it takes to find a change of 10, 20 or 30 points, and what that costs. It is often more than people expect.
 - `run` makes the missing runs and prints the report. Stop it whenever you like and start it again.
-- `report --html page.html` writes a page. `--json` prints the numbers.
+- `report --html page.html` writes a page. It replaces an earlier page of its own, but no other file. `--json` prints the numbers.
 
 ## Other agents and other changes
 
@@ -91,7 +91,7 @@ A variant is a folder of files to lay over the start, extra arguments, or both. 
 agent = ["my-agent", "--quiet", "{args}", "{prompt}"]
 ```
 
-Without `{prompt}` the prompt goes in on standard input. Without `{args}` the variant's arguments go at the end. Cost and turns are read from the JSON result that `claude -p` prints. For other agents only time and pass rates are reported, and `max_cost_usd` cannot be used.
+Without `{prompt}` the prompt goes in on standard input. Without `{args}` the variant's arguments go at the end. The command starts inside the copy, so give a script of your own with its full path. Cost and turns are read from the JSON result that `claude -p` prints. For other agents only time and pass rates are reported, and `max_cost_usd` cannot be used.
 
 ## How it decides
 
@@ -100,12 +100,12 @@ Without `{prompt}` the prompt goes in on standard input. Without `{args}` the va
 - The interval for the difference is a stratified score interval, which stays honest when every run of a task passes. From 10 tasks on there is also a bootstrap over tasks, for the question of whether the result would hold on other tasks like these.
 - With several variants, p values are corrected with Holm's method.
 - Reading a result, adding runs and reading again raises the chance of a false alarm. The error rate is therefore split over the planned number of looks (`looks`, 2 by default). After that no verdict is given, and a new results folder is needed.
-- If a file, prompt or argument changes after runs were made, old and new runs are not mixed. The tool stops and says what changed.
+- If a file, prompt or argument changes after runs were made, old and new runs are not mixed. The tool stops and says what changed. Links in your folders are copied as the files they lead to, and a change there counts too.
 - A run in which the agent could not work, such as a failed login, is an error, not a failure, and is made again by the next `gyeonjugi run`. A timeout counts as a failed task, and the report shows how many there were.
 
 ## What was tested
 
-- 64 automated tests with hand-worked numbers. The exact test gives the published p = 0.040 for the penicillin example in the R manual.
+- 71 automated tests with hand-worked numbers. The exact test gives the published p = 0.040 for the penicillin example in the R manual.
 - Simulation (`python tests/simulate.py`), with a nominal false alarm rate of 5%: 0.8% with one task and 10 runs, 2.7% to 3.5% with 4 to 20 tasks, 2.9% with two looks, 2.4% with three variants. The test is stricter than its label, as exact tests are. The price is somewhat more runs.
 - In the same simulation the 95% score interval held the true difference 95% to 96% of the time. The bootstrap over tasks held it 91% of the time with 10 tasks and 94% with 20, and the interval for cost 92% to 94%, so these two are slightly too narrow. Planned experiments found the change 81% to 84% of the time, for a target of 80%.
 - One real comparison, shown above: 40 runs of Claude Haiku on four small Python tasks, 12 cents in all, no timeouts or errors. One instruction file said to write simple code. The other added that unusual inputs should get "a sensible answer or a ValueError".

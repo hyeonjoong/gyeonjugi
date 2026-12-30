@@ -12,6 +12,7 @@ from .config import Config, ConfigError
 from .runner import Store, timed_out
 
 CLUSTER_MIN = 10  # with fewer tasks the bootstrap over tasks is too narrow
+TITLE = "<title>gyeonjugi report</title>"
 MEASURES = (("cost", "cost"), ("turns", "turns"), ("seconds", "time"))
 
 
@@ -173,7 +174,8 @@ def _task_rows(a: dict) -> list[list[str]]:
 
 def _facts(a: dict, c: dict) -> list[tuple[str, str]]:
     lv = _level(c["level"])
-    out = [("pass rate", f"{_points(c['difference'])} points ({lv} interval {_points(c['interval'][0])} to {_points(c['interval'][1])}) on these {c['tasks']} tasks")]
+    where = "this task" if c["tasks"] == 1 else f"these {c['tasks']} tasks"
+    out = [("pass rate", f"{_points(c['difference'])} points ({lv} interval {_points(c['interval'][0])} to {_points(c['interval'][1])}) on {where}")]
     p = f"p = {_p(c['p'])}" + (f", {_p(c['adjusted_p'])} after correction for {len(a['comparisons'])} comparisons" if len(a["comparisons"]) > 1 else "")
     out.append(("exact test", p.replace("= below", "below")))
     if c["new_tasks_interval"]:
@@ -245,5 +247,5 @@ def as_html(a: dict) -> str:
         parts.append(f'<section><h2>{title}</h2>{escape(c["why"])}<div class="{kind}">{_plot(c)}</div><dl>{facts}</dl></section>')
     parts.append(f"<section><h2>Variants</h2>{table(_variant_rows(a))}</section><section><h2>Passed runs by task</h2>{table(_task_rows(a))}</section>")
     parts += [f'<p class="note">{escape(n)}</p>' for n in _notes(a)]
-    head = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gyeonjugi report</title>'
+    head = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + TITLE
     return f'{head}<style>{CSS}</style></head><body><main><h1>Comparison of agent setups</h1>{"".join(parts)}</main></body></html>\n'
